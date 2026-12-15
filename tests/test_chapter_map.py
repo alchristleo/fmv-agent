@@ -80,3 +80,22 @@ def test_tells_the_map_from_a_scene(chapter):
     empty, reader = chapter
     assert reader.shown(empty)
     assert not reader.shown(np.full((H, W, 3), 140, np.uint8))
+
+
+def eye(img, x, y):
+    cv2.ellipse(img, (x, y), (16, 8), 0, 0, 360, (190, 225, 255), 2)
+    cv2.circle(img, (x, y), 4, (190, 225, 255), -1)
+
+
+def test_markers_are_found_over_any_picture_and_plain_texture_is_not(chapter, tmp_path):
+    sample = np.full((60, 60, 3), 40, np.uint8)
+    eye(sample, 30, 30)
+    cv2.imwrite(str(tmp_path / "marker.png"), sample[17:44, 10:51])
+    templates = Templates(tmp_path)
+    scene = np.full((H, W, 3), (40, 80, 120), np.uint8)
+    scene[:, ::40] = (70, 110, 150)
+    assert templates.markers(scene) == []
+    for x, y in ((300, 200), (800, 200), (300, 500)):
+        eye(scene, x, y)
+    found = templates.markers(scene)
+    assert [(round(p.x * W / 10), round(p.y * H / 10)) for p in found] == [(30, 20), (80, 20), (30, 50)]

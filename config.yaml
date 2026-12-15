@@ -39,6 +39,8 @@ keyboard_confirm: enter
 cooldown_s: 3.0               # Minimum gap between Claude calls. Longer saves money but can miss quick events
 ignore_text_s: 60            # Texts on a rejected screen, such as signs, do not trigger again for this long
 user_mouse_pause_s: 10        # Pause after you move the mouse
+stop_at_chapter_end: true     # Stop at a screen that offers the next chapter or episode
+max_rejected_frames: 200      # Newest frames kept in examples/normal_candidates
 
 # --- Cost limits (the agent stops when either is reached) ---
 max_calls_per_hour: 300

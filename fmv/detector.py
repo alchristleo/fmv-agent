@@ -1,5 +1,6 @@
 """Free local detection of choice screens: examples or separate texts (A), little movement (B),
 blank-frame filter (C)."""
+import hashlib
 import math
 import urllib.request
 from collections import deque
@@ -15,6 +16,8 @@ from .geometry import Point, clickable
 from .ocr import Ocr
 
 REPO = "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/"
+MODEL = "onnx/vision_model_quantized.onnx"
+MODEL_SHA256 = "583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299"
 MEAN = np.array([0.48145466, 0.4578275, 0.40821073], np.float32)
 STD = np.array([0.26862954, 0.26130258, 0.27577711], np.float32)
 IMAGE_TEMPERATURE = 0.02
@@ -23,13 +26,16 @@ SAME_PICTURE = 0.6   # measured: a waiting screen stays above this for 5 s or mo
 SAME_OUTLINE = 0.5   # measured: at least 0.97 while a choice is up, at most 0.07 after it
 
 
-def model_file(name: str) -> Path:
-    path = ROOT / "models" / Path(name).name
+def model_file() -> Path:
+    path = ROOT / "models" / Path(MODEL).name
     if not path.exists():
-        print(f"Downloading {name} (first run only)...")
+        print(f"Downloading {MODEL} (first run only)...")
         path.parent.mkdir(exist_ok=True)
         part = path.with_suffix(".part")
-        urllib.request.urlretrieve(REPO + name, part)
+        urllib.request.urlretrieve(REPO + MODEL, part)
+        if hashlib.sha256(part.read_bytes()).hexdigest() != MODEL_SHA256:
+            part.unlink()
+            raise SystemExit("The downloaded model is not the expected file. Try again.")
         part.replace(path)
     return path
 
@@ -40,7 +46,7 @@ def _unit(v: np.ndarray) -> np.ndarray:
 
 class Clip:
     def __init__(self):
-        self._vision = onnxruntime.InferenceSession(str(model_file("onnx/vision_model_quantized.onnx")))
+        self._vision = onnxruntime.InferenceSession(str(model_file()))
 
     def image(self, bgr: np.ndarray) -> np.ndarray:
         # Squash rather than centre-crop: options can sit at the far left and right edges.

@@ -14,7 +14,7 @@ import numpy as np
 
 from agent import GameHands
 from fmv import win
-from fmv.brain import Budget, Claude, LimitReached, Picker
+from fmv.brain import Budget, CallFailed, Claude, LimitReached, Picker
 from fmv.capture import Capture
 from fmv.chapter_map import Branch, ChapterMap, Templates, same_card
 from fmv.config import load
@@ -23,7 +23,7 @@ from fmv.geometry import Point, to_screen
 from fmv.machine import Attempt, Machine, State
 
 QUIET = Point(0.5, 0.95)     # clicking here only brings up the player controls
-VISIT_S = 480                # longest time in one branch
+VISIT_S = 900                # longest time in one branch
 MAX_FAILS = 6                # visits to one card that open nothing before it is left alone
 TO_MAP = re.compile(r"go back|map|chapter select|return", re.I)
 
@@ -53,6 +53,10 @@ class Target(Picker):
 
     def aim(self, card: Card, rank: int) -> None:
         self.card, self.rank, self.first = card, rank, None
+        self._run.clear()
+
+    def untried(self, points: list[Point]) -> list[Point]:
+        return [p for p in points if all(abs(p.x - t.x) + abs(p.y - t.y) > 0.05 for t in self.card.tried)]
 
     def pick(self, options, suggested):
         if self.first is not None:
@@ -60,8 +64,8 @@ class Target(Picker):
                 raise BranchDone("back at the same choice")
             return super().pick(options, suggested)
         self.first = self._key(options)
-        fresh = [o for o in options if o.enabled
-                 and all(abs(o.at.x - t.x) + abs(o.at.y - t.y) > 0.05 for t in self.card.tried)]
+        places = self.untried([o.at for o in options])
+        fresh = [o for o in options if o.enabled and o.at in places]
         if not fresh:
             self.card.fails = MAX_FAILS
             raise BranchDone("every option was tried")
@@ -170,7 +174,10 @@ class Unlocker:
         self.zoom_out()
         for _ in range(4):
             self.pan(0.6)
-        views = [self.look()] + [self.pan(-0.5) for _ in range(9)]
+        views, row = [], 0
+        for target, step in ((-2, -0.5), (0, 0.5), (2, -0.5)):      # scenes crowd the middle row
+            row = self.change_row(row, target)
+            views += [self.look()] + [self.pan(step) for _ in range(9)]
         self.map = ChapterMap(views, self.symbols)
         saved.parent.mkdir(exist_ok=True)
         cv2.imwrite(str(saved), self.map.empty)
@@ -203,7 +210,8 @@ class Unlocker:
             row = self.change_row(row, target)
             if found := usable(self.look()):
                 return found
-        for target, step in ((0, 0.5), (0, -0.5), (-1, 0.5), (-2, -0.5), (1, 0.5), (2, -0.5)):
+        for i, target in enumerate((0, 0, -1, -2, 1, 2, -3, -4, 3, 4, -5, -6, 5, 6)):     # tall maps need many rows
+            step = -0.5 if i % 2 else 0.5
             row = self.change_row(row, target)
             before = self.look()
             for _ in range(16):
@@ -218,7 +226,7 @@ class Unlocker:
     def visit(self, branch: Branch, card: Card) -> None:
         """Plays from the card until the new branch is over. The skip button exists only in scenes already seen."""
         self.target.aim(card, branch.rank)
-        self.acted, self.idle = False, card.fails % 2 == 0
+        self.acted, self.idle, self.marked = False, card.fails % 2 == 0, None
         self.restart()
         self.tap(branch.card)
         self.wait(2)
@@ -232,6 +240,9 @@ class Unlocker:
             if self.machine.paused_until == float("inf"):
                 raise BranchDone("the agent got stuck")
             playing = self.symbols.find("playing", frame, 0.92)
+            if not playing and self.symbols.find("back", frame) and self.look_closer(frame):
+                tap_at, waiting_since = time.monotonic() + 4, None
+                continue
             if self.acted or not playing:
                 self.machine.step(now, frame)
             if self.machine.state is State.VERIFYING:
@@ -262,6 +273,30 @@ class Unlocker:
             time.sleep(0.05)
         raise BranchDone("time is up")
 
+    def look_closer(self, frame: np.ndarray) -> bool:
+        """On a screen of marked things to look at, clicks one that is new. Claude is not needed for these."""
+        marks = self.symbols.markers(frame)
+        if len(marks) < 2:
+            return False
+        if not self.acted:
+            fresh = self.target.untried(marks)
+            if not fresh:
+                self.wait(1)                      # a marker that blinks may be missing from one frame
+                fresh = self.target.untried(self.symbols.markers(self.look()))
+            if not fresh:
+                self.target.card.fails = MAX_FAILS
+                raise BranchDone("every marker was tried")
+            self.target.card.tried.append(fresh[0])
+            self.target.first = "markers"
+            self.marked, self.acted = fresh[0], True
+            print(f"[marker] one of {len(marks)}, at {fresh[0].x:.2f}, {fresh[0].y:.2f}")
+        elif self.marked is None:
+            raise BranchDone("back at a screen of markers")
+        self.tap(self.marked)
+        self.restart()
+        self.wait(3)
+        return True
+
     def open_map(self, button: Point | None) -> None:
         for attempt in range(12):
             frame = self.look()
@@ -270,6 +305,13 @@ class Unlocker:
             if back := self.symbols.find("back", frame):
                 self.tap(back[0])
                 self.wait(3)
+            elif attempt in (1, 6) and not button:          # a results page shows its buttons late
+                try:
+                    self.decide(self.wait(3), [], time.monotonic() + 20)
+                except BranchDone as e:
+                    button = e.button
+                except CallFailed:
+                    pass
             elif button:
                 self.tap(button)
                 button = None

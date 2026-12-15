@@ -25,6 +25,11 @@ def scaled(frame: np.ndarray) -> np.ndarray:
     return cv2.resize(frame, (WIDTH, round(frame.shape[0] * WIDTH / frame.shape[1])), interpolation=cv2.INTER_AREA)
 
 
+def _bright_detail(image: np.ndarray) -> np.ndarray:
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))
+    return cv2.morphologyEx(image.max(axis=2), cv2.MORPH_TOPHAT, kernel).astype(np.float32)
+
+
 class Templates:
     """Small pictures of the game's symbols from games/<name>/map: padlock, skip, playing (the rewind button) and back (.png)."""
 
@@ -35,6 +40,27 @@ class Templates:
             if image is None:
                 raise SystemExit(f"Missing {folder / name}.png. See 'Unlocking a chapter map' in the README.")
             self._images[name] = image
+        marker = cv2.imread(str(folder / "marker.png"))     # only for games that put symbols on things to click
+        self._marker = None if marker is None else _bright_detail(marker)
+
+    def markers(self, frame: np.ndarray, threshold: float = 0.65) -> list[Point]:
+        """Symbols drawn over the picture, such as an eye on each thing to look at. The picture behind them is ignored."""
+        if self._marker is None:
+            return []
+        image, small = self._marker, _bright_detail(scaled(frame))
+        h, w = image.shape
+        score = cv2.matchTemplate(small, image, cv2.TM_CCOEFF_NORMED)
+        mean, square = cv2.blur(small, (w, h)), cv2.blur(small * small, (w, h))
+        contrast = np.sqrt(np.maximum(square - mean * mean, 0))[h // 2:, w // 2:][:score.shape[0], :score.shape[1]]
+        score[~np.isfinite(score) | (contrast < 0.35 * image.std())] = -1
+        found = []
+        while len(found) < 40:
+            _, best, _, (x, y) = cv2.minMaxLoc(score)
+            if best < threshold:
+                break
+            found.append(Point((x + w / 2) / small.shape[1], (y + h / 2) / small.shape[0]))
+            score[max(y - h, 0):y + h + 1, max(x - w, 0):x + w + 1] = -1
+        return sorted(found, key=lambda p: (round(p.y, 1), p.x))
 
     def find(self, name: str, frame: np.ndarray, threshold: float = 0.75) -> list[Point]:
         image, small = self._images[name], scaled(frame)

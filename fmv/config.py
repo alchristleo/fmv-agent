@@ -40,6 +40,8 @@ class Config:
     ignore_text_s: float
     loop_s: float
     user_mouse_pause_s: float
+    stop_at_chapter_end: bool
+    max_rejected_frames: int
     max_calls_per_hour: int
     max_usd_per_session: float
     game_dir: Path
@@ -73,6 +75,8 @@ def build(values: dict, game_dir: Path) -> Config:
         raise SystemExit(f'policy must be one of {POLICIES} or "goal: <text>", got {cfg.policy!r}')
     if not cfg.window_title:
         raise SystemExit("Set window_title in the game's config.yaml")
+    if cfg.max_rejected_frames < 1:
+        raise SystemExit("max_rejected_frames must be at least 1")
     for m in (cfg.model, cfg.fallback_model):
         if m not in cfg.prices:
             raise SystemExit(f"Add a price for {m} so its cost can be tracked")

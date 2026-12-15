@@ -168,3 +168,13 @@ def test_parse_swipe():
 def test_unusable_actions_are_rejected(bad):
     with pytest.raises(BadReply):
         parse_reply(reply_json(screen_type="qte", options=[], pick=None, action=SWIPE | bad), 784, 448)
+
+
+def test_goal_does_not_repeat_a_pick_in_the_same_run(make_cfg):
+    a, b = Option("Fight", Point(.2, .5)), Option("Run", Point(.8, .5))
+    picker = Picker(make_cfg(policy="goal: survive"), random)
+    assert picker.pick((a, b), a) == a
+    picker.picked((a, b), a)
+    assert picker.pick((a, b), a) == b
+    picker.picked((a, b), b)
+    assert picker.pick((a, b), a) == a

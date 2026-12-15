@@ -3,16 +3,30 @@
 Plays FMV (full-motion video) games by itself on Windows. It watches the game window, notices when the game asks you
 to choose, asks Claude Haiku which option to take, and clicks it.
 
-It works with any windowed or borderless FMV game. Each game needs one small config file and, for good accuracy, a
-few example screenshots.
+It is made for any windowed or borderless FMV game. Each game needs one small config file and, for good accuracy, a
+few example screenshots. So far it has been tested on one commercial game, The Serena Villa Files, and on the demo game
+in this repository. Other games may need tuning.
+
+This project is not connected to the makers of any game.
+
+## Privacy
+
+- The agent sends pictures of the game window to the Anthropic API each time it needs a decision. With
+  `send_subtitles: true` it also sends recent subtitles.
+- If window capture fails, the agent prints "using screen-area capture" and copies that part of the screen instead.
+  **Anything that covers the game is then in the picture that is sent**, such as a chat window or a notification.
+- Frames that Claude rejected, dry-run pictures and a log of the calls stay on your computer, in `games\<name>\`.
+- `--no-api` sends nothing to Anthropic.
+- The window is found by its exact title. Close other windows with the same title.
 
 ## Setup
 
-You need Windows 10 or 11, Python 3.11 or 3.12, and a [Claude API key](https://platform.claude.com/).
+You need Windows 10 or 11, Python 3.12, and a [Claude API key](https://platform.claude.com/).
 
 ```powershell
+git clone <address of this repository> C:\fmv-agent
 cd C:\fmv-agent
-py -m venv .venv
+py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 setx ANTHROPIC_API_KEY "your-key"
 ```
@@ -59,7 +73,7 @@ choices.
 Without examples in both folders the agent only notices choices with two or more separate texts on screen. A picture that stays the same for `loop_s` seconds is checked as well, which finds screens with clickable icons and no text. Add examples for games whose picture options have a timer, because this check is slow.
 
 Frames that Claude rejected are saved in `examples\normal_candidates\`. Check them and move the correct ones to
-`examples\normal\`.
+`examples\normal\`. Only the newest `max_rejected_frames` (200) are kept.
 
 ## Tune the thresholds
 
@@ -95,7 +109,13 @@ alarms per hour and detection delay. It makes no API calls. Trigger frames are s
 | F9 | Pause or resume |
 | F10 | Stop |
 
-The agent also pauses for 10 seconds when you move the mouse. It beeps and pauses when it needs you.
+The agent also pauses for 10 seconds when you move the mouse. It beeps and pauses when it is stuck, and looks again
+after 12 seconds, up to 12 times in one run. It stops at a screen that offers the next chapter or episode. Set
+`stop_at_chapter_end: false` to play on.
+
+If the game has the symbol pictures described under "Unlocking a chapter map", the agent also uses them to notice that
+the game is waiting: the back button shows, but the player controls do not. This finds choices that the local detection
+misses.
 
 ## Unlocking a chapter map
 
@@ -125,7 +145,10 @@ The program needs four small pictures from your game in `games\<name>\map\`. Cut
 | `padlock.png` | The padlock on the map, zoomed out fully |
 | `skip.png` | The button that skips to the next choice |
 | `playing.png` | A button that shows only while a video plays, such as rewind |
-| `back.png` | The button that opens the map |
+| `back.png` | The button that opens the map. Leave out its edge, so that it matches on light and dark scenes |
+
+A fifth picture, `marker.png`, is optional. It is the symbol that the game puts on things to click in a scene, such as
+an eye. With it, such screens are handled without Claude.
 
 This was tested on one game. The map must zoom with the mouse wheel and move when you drag it, and its background must
 stay still. The distances between cards and symbols are at the top of `fmv/chapter_map.py`.
@@ -140,7 +163,7 @@ different background.
 | `explore` | An option not picked before on the same choice. Good for finding every ending |
 | `first` | The first option |
 | `random` | Any option |
-| `"goal: be kind to everyone"` | What Claude thinks fits the goal |
+| `"goal: be kind to everyone"` | What Claude thinks fits the goal. A choice that comes back in the same run gets an option picked less often |
 
 ## Quick-time events
 
@@ -171,3 +194,7 @@ Games with anti-cheat or online play may forbid automation. Check the rules of y
 ```powershell
 .venv\Scripts\python.exe -m pytest
 ```
+
+## License
+
+[MIT](LICENSE). The small pictures in `games/*/map/` show parts of the games' own interfaces and belong to their owners.

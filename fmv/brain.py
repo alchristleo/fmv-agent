@@ -3,7 +3,7 @@ import base64
 import json
 import re
 import time
-from collections import deque
+from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -29,8 +29,11 @@ Choose screen_type:
 text or labelled pictures that the player can click. They usually sit on their own plate, box, band, bubble or icon, \
 and each is separate from the others. There are usually 2 to 4. They can be side by side, stacked in a list, or \
 placed anywhere around the picture, for example next to people or objects. A timer bar or ring may be visible. \
-Another form is a scene to look around in: the same small marker icon, such as an eye, a magnifier, a hand or a dot, \
-sits on several things in the picture, often without any text. Then each marker is an option.
+Another form is a scene to look around in: the same small marker icon, such as an eye, a magnifier, footprints, a hand or a dot, \
+sits on several things in the picture, often without any text. Then each marker is an option. This also holds when \
+the scene is a screen inside the story, such as a wall of security camera feeds: feeds with markers are a "choice", \
+never a "menu". Feeds without markers are not options. Options can also be \
+only names: two or more separate name labels on plates at the same time, one by each person, are a "choice".
 - "qte": a quick-time event. The player must press a key, click fast, or follow a moving target right now. \
 Signs are a big arrow, a key symbol, a shrinking timer bar, and a short order such as "Dodge!".
 - "menu": pause, settings, save or load, main menu, chapter select, gallery, shop, game-over screens and the results \
@@ -51,7 +54,7 @@ buttons. Otherwise return an empty list.
 - text: the exact words on the option, in the original language, with line breaks replaced by one space. For a \
 picture without text, describe it in a few words. For a marker, name the thing that it sits on.
 - x, y: the centre of the option as absolute pixels in the image you received. The origin is the top left corner. \
-Point at the middle of the words, not at the edge of the plate.
+Point at the middle of the words, not at the edge of the plate. If there is a marker, point at the marker itself.
 - enabled: false when the game shows that the option cannot be picked yet, for example it is greyed out or clearly \
 dimmer than the other options, crossed out, has a lock icon, or names a requirement that is not met. Still list it. \
 Otherwise true. A see-through plate is a normal style and does not mean that the option is locked.
@@ -290,6 +293,7 @@ class Picker:
 
     def __init__(self, cfg: Config, rng):
         self._cfg, self._rng = cfg, rng
+        self._run = defaultdict(Counter)        # picks in this run, so that a retry does not repeat them
         self._file: Path = cfg.game_dir / "state" / "choices.json"
         self._seen = json.loads(self._file.read_text("utf-8")) if self._file.exists() else {}
 
@@ -308,11 +312,13 @@ class Picker:
         if self._cfg.policy == "explore":
             counts = self._seen.get(self._key(options), {})
             return min(unlocked, key=lambda o: counts.get(self._norm(o.text), 0))
-        if self._cfg.goal and suggested in unlocked:
-            return suggested
+        if self._cfg.goal:
+            before = self._run[self._key(options)]
+            return min(unlocked, key=lambda o: (before[self._norm(o.text)], o != suggested))
         return unlocked[0]
 
     def picked(self, options, chosen: Option) -> None:
+        self._run[self._key(options)][self._norm(chosen.text)] += 1
         counts = self._seen.setdefault(self._key(options), {})
         counts[self._norm(chosen.text)] = counts.get(self._norm(chosen.text), 0) + 1
         self._file.parent.mkdir(parents=True, exist_ok=True)

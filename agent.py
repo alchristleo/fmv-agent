@@ -1,6 +1,7 @@
 """Plays an FMV game: watches the window, asks Claude which option to take, and clicks it."""
 import argparse
 import random
+import re
 import threading
 import time
 from collections import deque
@@ -11,10 +12,69 @@ import cv2
 from fmv import win
 from fmv.brain import Budget, Claude, LimitReached, OcrStub, Picker
 from fmv.capture import Capture
+from fmv.chapter_map import Templates
 from fmv.config import load
 from fmv.detector import Detector
 from fmv.geometry import Point, to_screen
-from fmv.machine import Machine, State
+from fmv.machine import Attempt, Machine, State
+from fmv.ocr import Ocr
+
+CHAPTER_END = re.compile(r"next (chapter|episode)", re.I)
+WAITING_S = 1                # the game's back button must be up this long without the player controls
+STUCK_S, MAX_RETRIES = 12, 12
+
+
+class ChapterEnd(Exception):
+    pass
+
+
+class StopAtChapterEnd:
+    """Passes decisions on, but ends the run at a screen that offers the next chapter."""
+
+    def __init__(self, decider):
+        self._decider = decider
+
+    def decide(self, *args):
+        d = self._decider.decide(*args)
+        if d.screen_type in ("choice", "menu") and any(CHAPTER_END.search(o.text) for o in d.options):
+            raise ChapterEnd("the chapter is over")
+        return d
+
+
+class WaitingScreens:
+    """Has Claude look when the back button shows but the player controls do not: then the game waits for the player.
+    Finds choices that local detection misses. Works only for games with symbol pictures in their map folder."""
+
+    def __init__(self, symbols: Templates):
+        self._symbols, self._since = symbols, None
+
+    def check(self, machine: Machine, now: float, frame) -> None:
+        free = (machine.state is State.WATCHING and now >= machine.paused_until and not machine.handled
+                and (machine._last_call is None or machine._last_call.done()))
+        if not free or not self._symbols.find("back", frame) or self._symbols.find("playing", frame, 0.92):
+            self._since = None
+            return
+        self._since = self._since or now
+        if now - self._since > WAITING_S:
+            print("[detect] the game waits")
+            machine.attempt, machine.state, self._since = Attempt(triggered_at=now), State.CANDIDATE, None
+
+
+class Retry:
+    """Resumes a run that paused because it was stuck. A pause by F9 is left alone."""
+
+    def __init__(self):
+        self.by_user, self._since, self._left = False, None, MAX_RETRIES
+
+    def check(self, machine: Machine, now: float) -> None:
+        if machine.paused_until != float("inf") or self.by_user or not self._left:
+            self._since = None
+            return
+        self._since = self._since or now
+        if now - self._since > STUCK_S:
+            self._since, self._left = None, self._left - 1
+            print(f"[retry] looking again, {self._left} retries left")
+            machine.resume()
 
 
 class GameHands:
@@ -69,6 +129,9 @@ class GameHands:
 
     def save_rejected(self, frame, kind):
         self._save("examples/normal_candidates", kind, frame)
+        saved = sorted((self.cfg.game_dir / "examples/normal_candidates").glob("*.jpg"))
+        for old in saved[:-self.cfg.max_rejected_frames]:
+            old.unlink()
 
     def _save(self, folder, name, image):
         path = self.cfg.game_dir / folder
@@ -106,6 +169,8 @@ def main():
     cfg = load(args.game)
     window = win.Window(cfg.window_title)
     decider = OcrStub() if args.no_api else Claude(cfg, Budget(cfg))
+    if cfg.stop_at_chapter_end:
+        decider = StopAtChapterEnd(decider)
     detector = Detector(cfg)
     mouse = win.Input()
     with ThreadPoolExecutor(1) as calls, ThreadPoolExecutor(1) as reading:
@@ -118,21 +183,27 @@ def main():
         print(f"Watching {cfg.window_title!r}. F9 pauses, F10 stops." + (" DRY RUN." if args.dry_run else ""))
         try:
             run(cfg, machine, capture, mouse, toggles, stop, subtitles)
-        except (KeyboardInterrupt, win.WindowGone, LimitReached) as e:
+        except (KeyboardInterrupt, win.WindowGone, LimitReached, ChapterEnd) as e:
             print(f"Stopped: {e or type(e).__name__}")
         finally:
             capture.close()
 
 
 def run(cfg, machine, capture, mouse, toggles, stop, subtitles):
+    symbols = cfg.game_dir / "map"
+    waiting = WaitingScreens(Templates(symbols)) if symbols.exists() else None
+    retry = Retry()
     while not stop.is_set():
         started = time.monotonic()
         while toggles:
             toggles.popleft()
             if started < machine.paused_until:
+                retry.by_user = False
                 machine.resume()
             else:
+                retry.by_user = True
                 machine.pause(float("inf"), "F9")
+        retry.check(machine, started)
         if mouse.user_moved_mouse() and machine.paused_until != float("inf"):
             until = started + cfg.user_mouse_pause_s
             if started >= machine.paused_until:
@@ -142,6 +213,8 @@ def run(cfg, machine, capture, mouse, toggles, stop, subtitles):
         if frame is not None:
             if subtitles:
                 subtitles.feed(started, frame)
+            if waiting:
+                waiting.check(machine, started, frame)
             machine.step(started, frame)
         cv2.waitKey(1)
         interval = 1 / cfg.sample_fps if machine.state is State.WATCHING else 0.05

@@ -79,6 +79,8 @@ class Window:
         self.hwnd = user32.FindWindowW(None, title)
         if not self.hwnd:
             raise SystemExit(f"No window titled {title!r}. List titles: tools/collect.py --list-windows")
+        if window_titles().count(title) > 1:
+            print(f"WARNING: several windows are titled {title!r}. Close the others, or the wrong one may get the clicks.")
 
     def minimized(self) -> bool:
         if not user32.IsWindow(self.hwnd):
