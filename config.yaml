@@ -14,6 +14,7 @@ sample_fps: 4
 choice_threshold: 0.6         # Raise for fewer false alarms, lower for fewer missed choices
 knn_k: 3                      # Nearest examples compared per class
 still_threshold: 5.0          # Mean pixel change (0-255) that still counts as "not moving". Actors often move a little
+loop_s: 5                     # A picture that stays the same this long is checked too. Finds clickable icons without text
 changed_threshold: 8.0        # Mean pixel change that counts as "the screen is gone"
 dark_mean: 12                 # Darker frames are ignored (fades, loading)
 flat_std: 8                   # Frames with less contrast are ignored
@@ -36,6 +37,7 @@ verify_s: 1.5                 # The choice must disappear within this time
 keyboard_next: right          # Keyboard fallback: pressed once per option before the target
 keyboard_confirm: enter
 cooldown_s: 3.0               # Minimum gap between Claude calls. Longer saves money but can miss quick events
+ignore_text_s: 60            # Texts on a rejected screen, such as signs, do not trigger again for this long
 user_mouse_pause_s: 10        # Pause after you move the mouse
 
 # --- Cost limits (the agent stops when either is reached) ---

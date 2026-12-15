@@ -28,10 +28,13 @@ Choose screen_type:
 - "choice": the game waits for the player to pick between answers, actions or objects. Options are short pieces of \
 text or labelled pictures that the player can click. They usually sit on their own plate, box, band, bubble or icon, \
 and each is separate from the others. There are usually 2 to 4. They can be side by side, stacked in a list, or \
-placed anywhere around the picture, for example next to people or objects. A timer bar or ring may be visible.
+placed anywhere around the picture, for example next to people or objects. A timer bar or ring may be visible. \
+Another form is a scene to look around in: the same small marker icon, such as an eye, a magnifier, a hand or a dot, \
+sits on several things in the picture, often without any text. Then each marker is an option.
 - "qte": a quick-time event. The player must press a key, click fast, or follow a moving target right now. \
 Signs are a big arrow, a key symbol, a shrinking timer bar, and a short order such as "Dodge!".
-- "menu": pause, settings, save or load, main menu, chapter select, gallery, shop and game-over screens.
+- "menu": pause, settings, save or load, main menu, chapter select, gallery, shop, game-over screens and the results \
+page after a chapter, which often shows character cards with progress bars.
 - "dialogue": a scene with subtitles or a speaker name and nothing to pick.
 - "other": anything else, for example video without text, loading screens, credits or logos.
 
@@ -46,7 +49,7 @@ Fill in options:
 - For "choice", list every option in reading order, top to bottom and then left to right. For "menu", list the \
 buttons. Otherwise return an empty list.
 - text: the exact words on the option, in the original language, with line breaks replaced by one space. For a \
-picture without text, describe it in a few words.
+picture without text, describe it in a few words. For a marker, name the thing that it sits on.
 - x, y: the centre of the option as absolute pixels in the image you received. The origin is the top left corner. \
 Point at the middle of the words, not at the edge of the plate.
 - enabled: false when the game shows that the option cannot be picked yet, for example it is greyed out or clearly \

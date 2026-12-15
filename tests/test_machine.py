@@ -1,6 +1,7 @@
 import random
 from concurrent.futures import Future
 
+import cv2
 import numpy as np
 import pytest
 
@@ -33,6 +34,9 @@ class Detector:
         return np.array([1.0, 0.0]) if self.observe(frame) else np.array([0.0, 1.0])
 
     def reset(self):
+        pass
+
+    def ignore(self, frame):
         pass
 
 
@@ -234,3 +238,33 @@ def test_all_locked_never_clicks_and_alerts(make_cfg):
     w = World(make_cfg(), *[(0.1, Decision("choice", (LOCKED,), None, ""))] * 4)
     w.run(40)
     assert not w.did("click") and len(w.did("alert")) == 1
+
+
+def ring_frame(outer, at=(640, 300)):
+    f = np.full((720, 1280, 3), 70, np.uint8)
+    for radius, width in ((84, 3), (46, 3), (max(int(outer), 1), 3)):
+        cv2.circle(f, at, radius, (255, 255, 255), width, cv2.LINE_AA)
+    return f
+
+
+def play_ring(w, shrink):
+    """60 pixels per second from 140, so it crosses the band from 0.93 s to 1.57 s."""
+    start = w.now
+    while w.now < start + 2:
+        before = len(w.hands.log)
+        w.run(0.01, ring_frame(140 - 60 * (w.now - start) if shrink else 140))
+        if len(w.hands.log) > before:
+            return w.now - start
+    return None
+
+
+def test_closing_ring_is_clicked_inside_the_band_without_claude(make_cfg):
+    w = World(make_cfg(qte_actions=True))
+    assert 0.98 < play_ring(w, shrink=True) < 1.52
+    at = w.did("qte")[0][1].at
+    assert abs(at.x - .5) < .01 and abs(at.y - 300 / 720) < .01 and not w.calls
+
+
+def test_ring_is_left_alone_when_fixed_or_not_allowed(make_cfg):
+    assert play_ring(World(make_cfg(qte_actions=True)), shrink=False) is None
+    assert play_ring(World(make_cfg()), shrink=True) is None

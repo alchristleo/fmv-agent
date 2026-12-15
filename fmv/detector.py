@@ -18,6 +18,8 @@ REPO = "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae
 MEAN = np.array([0.48145466, 0.4578275, 0.40821073], np.float32)
 STD = np.array([0.26862954, 0.26130258, 0.27577711], np.float32)
 IMAGE_TEMPERATURE = 0.02
+SAME_TEXT = 0.5      # measured: real options at most 0.38 on rejected screens, signs mostly above 0.5
+SAME_PICTURE = 0.6   # measured: a waiting screen stays above this for 5 s or more, story video almost never
 SAME_OUTLINE = 0.5   # measured: at least 0.97 while a choice is up, at most 0.07 after it
 
 
@@ -75,12 +77,26 @@ def outline(bgr: np.ndarray) -> np.ndarray:
     return cv2.Laplacian(gray.astype(np.float32), cv2.CV_32F)
 
 
+def _layout(edges: np.ndarray) -> np.ndarray:
+    """The outline as a blurred unit vector, so the dot product of two says how alike the pictures are."""
+    v = cv2.resize(cv2.GaussianBlur(edges, (0, 0), 1.5), (320, 180)).ravel()
+    v = v - v.mean()
+    return v / (np.linalg.norm(v) + 1e-6)
+
+
 def _same_outline(a: np.ndarray, b: np.ndarray, at: Point) -> bool:
     x, y = int(at.x * 640), int(at.y * 360)
     area = np.s_[max(y - 12, 0):y + 13, max(x - 40, 0):x + 41]
     a, b = a[area] - a[area].mean(), b[area] - b[area].mean()
     size = float(np.linalg.norm(a) * np.linalg.norm(b))
     return size > 0 and float((a * b).sum()) / size > SAME_OUTLINE
+
+
+def _was_seen(before: np.ndarray, now: np.ndarray, at: Point) -> bool:
+    """True when the text now at this point was anywhere on the earlier screen. The camera may have moved."""
+    x, y = int(at.x * 640), int(at.y * 360)
+    text = now[max(y - 8, 0):y + 9, max(x - 16, 0):x + 17]
+    return float(cv2.matchTemplate(before, text, cv2.TM_CCOEFF_NORMED).max()) > SAME_TEXT
 
 
 @dataclass(frozen=True)
@@ -106,6 +122,14 @@ def _xy(p: Point) -> tuple[float, float]:
     return p.x, p.y
 
 
+def _without_subtitle(places: tuple[Point, ...]) -> tuple[Point, ...]:
+    """Drop a text at the bottom centre, unless another text is in line with it, as in a list of options."""
+    def is_subtitle(p: Point) -> bool:
+        return abs(p.x - 0.5) < 0.03 and p.y > 0.8 and not any(
+            q is not p and (abs(q.x - p.x) < 0.03 or abs(q.y - p.y) < 0.03) for q in places)
+    return tuple(p for p in places if not is_subtitle(p))
+
+
 def _is_prompt(at: Point) -> bool:
     """An instruction such as "Dodge!" is near the middle, above the place for subtitles."""
     return abs(at.x - 0.5) < 0.25 and at.y < 0.75
@@ -126,11 +150,14 @@ class Detector:
         print(f"Detector: {len(ex['choice'])} choice and {len(ex['normal'])} normal examples" if self.few_shot else
               "WARNING: no examples in both examples/choice and examples/normal. Only choices with two or more "
               "separate texts will be noticed.")
+        self._ignored = deque(maxlen=10)   # (ignored until this sample, outline)
+        self._age = 0
         self.reset()
 
     def reset(self) -> None:
         self._previous = None
         self._diffs = deque(maxlen=max(round(self._cfg.sample_fps), 2))
+        self._layouts = deque(maxlen=round(self._cfg.loop_s * self._cfg.sample_fps) + 1)
         self._hits = 0
         self.score = 0.0
         self.points: tuple[Point, ...] = ()
@@ -150,12 +177,15 @@ class Detector:
             self._diffs.append(float(cv2.absdiff(self._previous, gray).mean()))
         self._previous = gray
         if gray.mean() < cfg.dark_mean or gray.std() < cfg.flat_std:
+            self._layouts.clear()
             self._miss()
             return False
+        looping = self._looping(frame)
         # The median ignores the one big difference made when the options pop in.
         still = len(self._diffs) == self._diffs.maxlen and np.median(self._diffs) < cfg.still_threshold
-        places = tuple(p for p in self._ocr.places(frame) if clickable(p, cfg.no_click_zones))
-        # Subtitles are one text at the bottom. Two separate texts work in scenes that no example covers.
+        places = self._new(frame, tuple(p for p in self._ocr.places(frame) if clickable(p, cfg.no_click_zones)))
+        places = _without_subtitle(places)
+        # Two separate texts work in scenes that no example covers.
         if still and len(places) >= 2:
             points, score = places, 1.0
         elif len(places) == 1 and _is_prompt(places[0]):
@@ -165,20 +195,46 @@ class Detector:
                 self._hits = 0
         else:
             points, score = (), self.similarity(self.embed(frame)) if still and self.few_shot else 0.0
+            if looping:
+                score = 1.0
         if score < cfg.choice_threshold:
             self._miss()
             return False
         self.points, self.score = points, score
         self._hits += 1
-        if self._hits == 2 and points and not self._readable(frame, len(points)):
-            self._miss()
+        if self._hits == 2 and points and not self._readable(frame, points):
+            if looping:
+                self.points = ()
+            else:
+                self._miss()
         return self._hits >= 2
+
+    def _looping(self, frame: np.ndarray) -> bool:
+        """True when the picture stayed the same for loop_s, as on a screen that waits for a click on an icon."""
+        now = _layout(outline(frame))
+        self._layouts.append(now)
+        return (len(self._layouts) == self._layouts.maxlen
+                and all(float(now @ old) > SAME_PICTURE for old in self._layouts)
+                and not any(until > self._age and float(now @ _layout(seen)) > SAME_PICTURE
+                            for until, seen in self._ignored))
+
+    def ignore(self, frame: np.ndarray) -> None:
+        """Remember a screen that was not a choice, so its texts, such as signs, do not trigger again soon."""
+        self._ignored.append((self._age + round(self._cfg.ignore_text_s * self._cfg.sample_fps), outline(frame)))
+
+    def _new(self, frame: np.ndarray, places: tuple[Point, ...]) -> tuple[Point, ...]:
+        self._age += 1
+        known = [seen for until, seen in self._ignored if until > self._age]
+        if not known or not places:
+            return places
+        now = outline(frame)
+        return tuple(p for p in places if not any(_was_seen(seen, now, p) for seen in known))
 
     def _miss(self) -> None:
         self._hits, self.score, self.points = 0, 0.0, ()
 
-    def _readable(self, frame: np.ndarray, count: int) -> bool:
+    def _readable(self, frame: np.ndarray, points: tuple[Point, ...]) -> bool:
         """Icons can look like text. Reading is slow, so it runs only when about to trigger."""
-        real = [at for text, at in self._ocr.blocks(frame)
-                if sum(c.isalnum() for c in text) >= 2 and clickable(at, self._cfg.no_click_zones)]
-        return len(real) >= min(count, 2)
+        real = [at for text, at in self._ocr.blocks(frame) if sum(c.isalnum() for c in text) >= 2
+                and any(math.dist(_xy(at), _xy(p)) < 0.05 for p in points)]
+        return len(real) >= min(len(points), 2)

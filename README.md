@@ -56,7 +56,7 @@ Play normally. Press **F7** on a choice screen, **F8** on a normal scene, and **
 each, from different scenes. For normal frames, prefer still shots with subtitles, because they look most like
 choices.
 
-Without examples in both folders the agent only notices choices with two or more separate texts on screen. Add examples for games whose options are pictures.
+Without examples in both folders the agent only notices choices with two or more separate texts on screen. A picture that stays the same for `loop_s` seconds is checked as well, which finds screens with clickable icons and no text. Add examples for games whose picture options have a timer, because this check is slow.
 
 Frames that Claude rejected are saved in `examples\normal_candidates\`. Check them and move the correct ones to
 `examples\normal\`.
@@ -74,7 +74,7 @@ alarms per hour and detection delay. It makes no API calls. Trigger frames are s
 
 | Problem | Change |
 |---|---|
-| False alarms | Add those frames to `examples\normal`, then raise `choice_threshold` |
+| False alarms | Add those frames to `examples\normal`, then raise `choice_threshold`. Raise `ignore_text_s` if the same signs come back, or `loop_s` if long still shots trigger |
 | Missed choices | Add those frames to `examples\choice`, then lower `choice_threshold` |
 | Choices missed because the background moves | Raise `still_threshold` |
 
@@ -108,7 +108,7 @@ The agent also pauses for 10 seconds when you move the mouse. It beeps and pause
 
 ## Quick-time events
 
-With `qte_actions: true` the agent does what a quick-time event asks for: swipe, click, fast clicks, hold or a key.
+With `qte_actions: true` the agent does what a quick-time event asks for: swipe, click, fast clicks, hold or a key. When a circle shrinks onto a fixed one, it times the click itself, without Claude, because an answer would come too late.
 It is off by default, and then such events are only logged. Reacting takes about 2 to 3 seconds because Claude reads
 the screen first, so events with a shorter timer will be missed.
 

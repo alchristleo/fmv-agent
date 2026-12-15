@@ -15,7 +15,7 @@ from fmv.config import load
 from fmv.detector import Detector, Scene
 
 
-def triggers(video: Path, detector: Detector, cfg):
+def triggers(video: Path, detector: Detector, cfg, labels):
     """Yield (seconds, frame, score), following the agent: cooldown, then ignore the same screen."""
     cap = cv2.VideoCapture(str(video))
     fps = cap.get(cv2.CAP_PROP_FPS)
@@ -36,6 +36,8 @@ def triggers(video: Path, detector: Detector, cfg):
         if likely and handled is None and t >= quiet_until:
             quiet_until, handled = t + cfg.cooldown_s, Scene.of(frame, detector.points)
             yield t, frame, detector.score
+            if labels and not any(start <= t <= end for start, end in labels):
+                detector.ignore(frame)     # what the agent does when Claude says no
     triggers.seconds = n / fps
 
 
@@ -55,15 +57,16 @@ def main():
     cfg = load(args.game)
     out = cfg.game_dir / "logs" / "replay"
     out.mkdir(parents=True, exist_ok=True)
-    found = []
-    for t, frame, s in triggers(args.video, Detector(cfg), cfg):
+    found, labels = [], []
+    if args.labels:
+        with args.labels.open(newline="") as f:
+            labels = [(float(a), float(b)) for a, b in csv.reader(f)]
+    for t, frame, s in triggers(args.video, Detector(cfg), cfg, labels):
         found.append(t)
         cv2.imwrite(str(out / f"{args.video.stem}-{t:08.2f}.jpg"), frame)
         print(f"trigger at {t:8.2f}s  score {s:.2f}")
     print(f"{len(found)} triggers in {triggers.seconds / 60:.1f} min")
-    if args.labels:
-        with args.labels.open(newline="") as f:
-            labels = [(float(a), float(b)) for a, b in csv.reader(f)]
+    if labels:
         r = score(found, labels, triggers.seconds)
         print(f"detected {r['detected']}/{r['choices']} choices, "
               f"{r['false_alarms']} false alarms ({r['false_alarms_per_hour']:.1f} per hour)")

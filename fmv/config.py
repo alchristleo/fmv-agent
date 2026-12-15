@@ -37,6 +37,8 @@ class Config:
     keyboard_next: str
     keyboard_confirm: str
     cooldown_s: float
+    ignore_text_s: float
+    loop_s: float
     user_mouse_pause_s: float
     max_calls_per_hour: int
     max_usd_per_session: float

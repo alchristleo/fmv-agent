@@ -10,6 +10,9 @@ from .brain import Action, CallFailed, Decision, NetworkDown, Option
 from .config import Config
 from .detector import Scene
 from .geometry import Point, clickable
+from .ring import Ring, RingFinder
+
+CLICK_LEAD_S = 0.06      # the mouse settles this long before the button goes down
 
 
 class State(Enum):
@@ -19,6 +22,7 @@ class State(Enum):
     ACTING = auto()
     VERIFYING = auto()
     COOLDOWN = auto()
+    AIMING = auto()          # a timing ring is closing, the click is already planned
 
 
 class Hands(Protocol):
@@ -76,6 +80,8 @@ class Machine:
     wait_until: float = 0.0
     subtitles: list[str] = field(default_factory=list)
     _last_call: Future | None = None
+    _rings: RingFinder = field(default_factory=RingFinder)
+    _ring: Ring | None = None
 
     def pause(self, until: float, why: str) -> None:
         print(f"[pause] {why}")
@@ -104,7 +110,33 @@ class Machine:
         self.wait_until = now + (self.cfg.cooldown_s if seconds is None else seconds)
         self._go(State.COOLDOWN)
 
+    def _ring_closes(self, now, frame) -> bool:
+        if not self.cfg.qte_actions:
+            return False
+        ring = self._rings.find(now, frame)
+        if ring is None or not clickable(ring.at, self.cfg.no_click_zones):
+            return False
+        print(f"[ring] closing, click in {ring.hit_at - now:.2f}s")
+        self._ring = ring
+        self._go(State.AIMING)
+        return True
+
+    def _aiming(self, now, frame) -> None:
+        ring = self._ring
+        if now < ring.hit_at - CLICK_LEAD_S:
+            return
+        if self.hands.dry_run:
+            self.hands.show(frame, ring.at, "ring")
+        else:
+            self.hands.qte(Action("click", ring.at, ring.at))
+        print(f"[ring] clicked {now - ring.hit_at:+.2f}s from the planned moment")
+        self.detector.ignore(frame)    # its instruction stays up for a moment
+        self._rings.reset()
+        self._cool(now, 0.5)
+
     def _watching(self, now, frame) -> None:
+        if self._ring_closes(now, frame):
+            return
         likely = self.detector.observe(frame)
         if self.handled:
             if not self._gone(self.handled, frame):
@@ -200,6 +232,7 @@ class Machine:
             self.handled = Scene.of(a.frame)
             self._cool(now)
             return
+        self.detector.ignore(a.frame)
         same = self.rejected and not self.rejected.gone(a.frame, self.cfg.still_threshold)
         self.rejections = self.rejections + 1 if same else 1
         self.rejected = Scene.of(a.frame)
@@ -288,5 +321,5 @@ class Machine:
         self._cool(now)
 
     def _cooldown(self, now, frame) -> None:
-        if now >= self.wait_until:
+        if not self._ring_closes(now, frame) and now >= self.wait_until:
             self._go(State.WATCHING)
