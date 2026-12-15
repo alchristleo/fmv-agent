@@ -1,0 +1,3 @@
+# A stand-in game for trying the agent: run tools/demo_game.py first.
+window_title: "FMV Agent Demo Game"
+policy: explore

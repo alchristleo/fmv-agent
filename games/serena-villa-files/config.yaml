@@ -1,0 +1,7 @@
+window_title: "The Serena Villa Files"
+no_click_zones:
+  - [0.0, 0.0, 0.08, 0.12]    # "<" back button
+policy: "goal: pick quickly what a sensible player would choose to move the story forward"
+qte_actions: true
+act_on_menu: true            # Lets it press "Go Back" after a bad ending
+user_mouse_pause_s: 3        # Swipe prompts come about 6 s after a retry

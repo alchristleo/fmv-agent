@@ -1,0 +1,43 @@
+# Defaults for every game. Override any key in games/<name>/config.yaml.
+
+# --- Game (set these per game) ---
+window_title: ""              # Exact window title. List titles: tools/collect.py --list-windows
+no_click_zones: []            # Never click here. [left, top, right, bottom] as fractions of the game area
+neutral_point: [0.99, 0.99]   # The mouse is parked here after a click
+policy: explore               # random | first | explore | "goal: <what you want>"
+act_on_menu: false            # true = also click through menus and game-over screens
+qte_actions: false            # true: do the swipe, click, hold or key that a quick-time event asks for
+qte_seconds: 2.0              # How long to hold, or to click fast
+
+# --- Local detection (free) ---
+sample_fps: 4
+choice_threshold: 0.6         # Raise for fewer false alarms, lower for fewer missed choices
+knn_k: 3                      # Nearest examples compared per class
+still_threshold: 5.0          # Mean pixel change (0-255) that still counts as "not moving". Actors often move a little
+changed_threshold: 8.0        # Mean pixel change that counts as "the screen is gone"
+dark_mean: 12                 # Darker frames are ignored (fades, loading)
+flat_std: 8                   # Frames with less contrast are ignored
+debounce_s: 0.3               # Wait for fade-in before reading the screen
+
+# --- Claude ---
+model: claude-haiku-5-5
+fallback_model: claude-haiku-4-5
+prices:                       # USD per million tokens [input, output]
+  claude-haiku-5-5: [0.10, 0.50]
+  claude-haiku-4-5: [1.00, 5.00]
+api_timeout_s: 4
+send_subtitles: false         # true = read subtitles locally and send the last 20 lines
+
+# --- Acting ---
+decision_deadline_s: 4.0      # Detection to click. Later than this uses the fallback
+single_option_recheck_s: 0.5  # If only one option was found, look again after this long
+layout_similarity: 0.85       # How alike two screens must be to reuse a remembered position
+verify_s: 1.5                 # The choice must disappear within this time
+keyboard_next: right          # Keyboard fallback: pressed once per option before the target
+keyboard_confirm: enter
+cooldown_s: 3.0               # Minimum gap between Claude calls. Longer saves money but can miss quick events
+user_mouse_pause_s: 10        # Pause after you move the mouse
+
+# --- Cost limits (the agent stops when either is reached) ---
+max_calls_per_hour: 300
+max_usd_per_session: 1.00
