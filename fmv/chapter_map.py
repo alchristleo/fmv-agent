@@ -1,0 +1,119 @@
+"""Reads a chapter map: which branches have not been seen yet, and which scene card leads to each."""
+from pathlib import Path
+from typing import NamedTuple
+
+import cv2
+import numpy as np
+
+from .geometry import Point
+
+WIDTH = 1280          # every frame and template is compared at this width
+BRANCH = 0.1095      # distance from the middle of a card to the symbols of its branches
+TRUNK = 0.0545        # distance from a symbol back to the line that its branch leaves
+EDGE = 22             # a line that comes this close to the edge of the view may go on outside it
+ON_MAP = 12           # median difference from the empty map below which a frame is the map
+
+
+class Branch(NamedTuple):
+    card: Point        # the scene card to click
+    look: np.ndarray   # its picture, to recognise the card after the map moved
+    rank: int          # place of the first unseen one among the card's branches, from the top
+    unseen: int        # branches of this card not seen yet
+
+
+def scaled(frame: np.ndarray) -> np.ndarray:
+    return cv2.resize(frame, (WIDTH, round(frame.shape[0] * WIDTH / frame.shape[1])), interpolation=cv2.INTER_AREA)
+
+
+class Templates:
+    """Small pictures of the game's symbols from games/<name>/map: padlock, skip, playing (the rewind button) and back (.png)."""
+
+    def __init__(self, folder: Path):
+        self._images = {}
+        for name in ("padlock", "skip", "playing", "back"):
+            image = cv2.imread(str(folder / f"{name}.png"))
+            if image is None:
+                raise SystemExit(f"Missing {folder / name}.png. See 'Unlocking a chapter map' in the README.")
+            self._images[name] = image
+
+    def find(self, name: str, frame: np.ndarray, threshold: float = 0.75) -> list[Point]:
+        image, small = self._images[name], scaled(frame)
+        score = cv2.matchTemplate(small, image, cv2.TM_CCOEFF_NORMED)
+        h, w = image.shape[:2]
+        found = []
+        score[~np.isfinite(score) | (score > 1.01)] = -1    # flat areas have no defined score
+        while len(found) < 40:
+            _, best, _, (x, y) = cv2.minMaxLoc(score)
+            if best < threshold:
+                break
+            found.append(Point((x + w / 2) / small.shape[1], (y + h / 2) / small.shape[0]))
+            score[max(y - h // 2, 0):y + h // 2 + 1, max(x - w // 2, 0):x + w // 2 + 1] = -1
+        return found
+
+
+class ChapterMap:
+    """The backdrop stays still while the cards move over it, so the median of several views is the empty map."""
+
+    def __init__(self, views: list[np.ndarray], templates: Templates):
+        self.empty = np.median([scaled(v) for v in views], axis=0).astype(np.uint8)
+        self._templates = templates
+
+    def shown(self, frame: np.ndarray) -> bool:
+        return float(np.median(cv2.absdiff(scaled(frame), self.empty))) < ON_MAP
+
+    def _drawn(self, small: np.ndarray) -> np.ndarray:
+        return (cv2.absdiff(small, self.empty).max(axis=2) > 25).astype(np.uint8)
+
+    def cards(self, frame: np.ndarray) -> list[tuple[int, int, int, int]]:
+        drawn = cv2.morphologyEx(self._drawn(scaled(frame)), cv2.MORPH_CLOSE, np.ones((9, 9)))
+        solid = cv2.morphologyEx(drawn, cv2.MORPH_OPEN, np.ones((35, 35)))
+        _, _, stats, _ = cv2.connectedComponentsWithStats(solid)
+        return [tuple(int(v) for v in s[:4]) for s in stats[1:]]
+
+    def _symbols(self, small: np.ndarray, x: int) -> list[float]:
+        """Heights of the round symbols in one column. The dashed lines through them are only 1 or 2 pixels tall."""
+        strip = cv2.absdiff(small, self.empty)[:, max(x - 8, 0):x + 9].max(axis=2)
+        rows = np.flatnonzero((strip > 25).any(axis=1))
+        runs = np.split(rows, np.flatnonzero(np.diff(rows) > 3) + 1) if len(rows) else []
+        return [float(r.mean()) for r in runs if 6 <= r[-1] - r[0] <= 30]
+
+    def _trunk(self, small: np.ndarray, x: int, y: float) -> tuple[int, int]:
+        """Top and bottom of the upright line that joins a card's branches, at the height of one of them."""
+        drawn = (cv2.absdiff(small, self.empty)[:, max(x - 5, 0):x + 6].max(axis=2) > 25).any(axis=1)
+        rows = np.flatnonzero(drawn)
+        for run in np.split(rows, np.flatnonzero(np.diff(rows) > 20) + 1) if len(rows) else []:
+            if run[0] - 12 <= y <= run[-1] + 12:
+                return int(run[0]), int(run[-1])
+        return round(y), round(y)
+
+    def _stops(self, small: np.ndarray, x: int, y: float) -> bool:
+        """True when no line leaves the symbol on the right, so the story behind it has not been played."""
+        row = round(y)
+        beyond = cv2.absdiff(small, self.empty)[max(row - 3, 0):row + 4, x + 16:x + round(TRUNK * small.shape[1]) - 4]
+        return int((beyond.max(axis=2) > 25).any(axis=0).sum()) < 8
+
+    def branches(self, frame: np.ndarray) -> list[Branch]:
+        """The cards with unseen branches. Skips a card while part of it or of its branches is outside the view."""
+        small = scaled(frame)
+        h, w = small.shape[:2]
+        locks = [(p.x * w, p.y * h) for p in self._templates.find("padlock", frame)]
+        out = []
+        for cx, cy, cw, ch in self.cards(frame):
+            middle, x = cy + ch / 2, round(cx + cw / 2 + BRANCH * w)
+            if cx <= 4 or cy <= 4 or cy + ch >= h - 4 or x + TRUNK * w >= w:
+                continue
+            top, bottom = self._trunk(small, x - round(TRUNK * w), middle)
+            if top < EDGE or bottom > h - EDGE:
+                continue
+            rows = [y for y in self._symbols(small, x) if top - 12 <= y <= bottom + 12]
+            unseen = [i for i, y in enumerate(rows) if self._stops(small, x, y)
+                      or any(abs(lx - x) < 14 and abs(ly - y) < 10 for lx, ly in locks)]
+            if unseen:
+                out.append(Branch(Point((cx + cw / 2) / w, (cy + ch * 0.6) / h),
+                                  small[cy + ch // 3:cy + ch - 4, cx + 8:cx + cw - 8].copy(), unseen[0], len(unseen)))
+        return out
+
+
+def same_card(a: np.ndarray, b: np.ndarray) -> bool:
+    b = cv2.resize(b, (a.shape[1], a.shape[0]))
+    return float(cv2.matchTemplate(a, b, cv2.TM_CCOEFF_NORMED)[0, 0]) > 0.7

@@ -147,6 +147,30 @@ class Input:
         finally:
             self._send(_Input(0, _Union(mouse=_Mouse(flags=0x0004))))
 
+    def wheel(self, notches: int) -> None:
+        user32.mouse_event(0x0800, 0, 0, (notches * 120) & 0xFFFFFFFF, 0)
+
+    def pan(self, start: tuple[int, int], end: tuple[int, int]) -> None:
+        """Drag with movement events, for views that ignore a moved cursor. Holds still at the end, so nothing glides."""
+        left, top, width, height = (user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))
+
+        def move(x, y):
+            user32.mouse_event(0xC001, round((x - left) * 65535 / (width - 1)),
+                               round((y - top) * 65535 / (height - 1)), 0, 0)
+            time.sleep(0.012)
+
+        self.move(*start)
+        time.sleep(0.1)
+        self._send(_Input(0, _Union(mouse=_Mouse(flags=0x0002))))
+        try:
+            for i in range(1, 41):
+                move(*(a + (b - a) * i / 40 for a, b in zip(start, end)))
+            for i in range(40):
+                move(end[0] + i % 2, end[1])
+        finally:
+            self._send(_Input(0, _Union(mouse=_Mouse(flags=0x0004))))
+            self._cursor = cursor()
+
     def press(self, key: str) -> None:
         vk = KEYS[key]
         scan = user32.MapVirtualKeyW(vk, 0)

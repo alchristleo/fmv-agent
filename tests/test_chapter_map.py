@@ -1,0 +1,82 @@
+import cv2
+import numpy as np
+import pytest
+
+from fmv.chapter_map import ChapterMap, Templates
+
+W, H = 1280, 720
+LOCK_X, CARD = 526, (340, 300, 92, 56)
+TRUNK_X = LOCK_X - 70
+
+
+def lock(img, x, y):
+    cv2.ellipse(img, (x, y - 4), (5, 6), 0, 180, 360, (120, 220, 250), 2)
+    cv2.rectangle(img, (x - 7, y - 3), (x + 7, y + 8), (120, 220, 250), -1)
+    cv2.circle(img, (x, y + 2), 2, (20, 40, 60), -1)
+
+
+def branches(img, card, rows):
+    x, y, w, h = card
+    cv2.rectangle(img, (x, y), (x + w, y + h), (200, 90, 160), -1)
+    cv2.line(img, (TRUNK_X, min(rows)[0]), (TRUNK_X, max(rows)[0]), (230, 230, 230), 1)
+    for at, kind in rows:
+        if kind == "padlock":
+            lock(img, LOCK_X, at)
+        else:
+            cv2.circle(img, (LOCK_X, at), 9, (180, 130, 250), -1)
+        for dash in range(TRUNK_X, LOCK_X + 70 if kind == "seen" else LOCK_X - 12, 14):
+            cv2.line(img, (dash, at), (dash + 7, at), (230, 230, 230), 1)
+
+
+@pytest.fixture
+def chapter(tmp_path):
+    empty = np.full((H, W, 3), 60, np.uint8)
+    sample = empty.copy()
+    lock(sample, 100, 100)
+    for name in ("padlock", "skip", "playing", "back"):
+        cv2.imwrite(str(tmp_path / f"{name}.png"), sample[89:112, 91:110])
+    return empty, ChapterMap([empty], Templates(tmp_path))
+
+
+def test_counts_the_padlock_from_the_top_of_its_own_card(chapter):
+    empty, reader = chapter
+    view = empty.copy()
+    branches(view, (340, 60, 92, 56), [(50, "seen"), (130, "seen")])       # another card above, all seen
+    branches(view, CARD, [(228, "seen"), (328, "seen"), (428, "padlock")])
+    (found,) = reader.branches(view)
+    assert (found.rank, found.unseen) == (2, 1)
+    assert found.card.y == pytest.approx(328 / H, abs=0.02)
+
+
+def test_a_branch_without_a_padlock_is_unseen_when_its_line_stops(chapter):
+    empty, reader = chapter
+    view = empty.copy()
+    branches(view, CARD, [(228, "stops"), (328, "seen"), (428, "seen")])
+    (found,) = reader.branches(view)
+    assert (found.rank, found.unseen) == (0, 1)
+
+
+def test_a_padlock_and_a_stopped_line_on_one_card(chapter):
+    empty, reader = chapter
+    view = empty.copy()
+    branches(view, CARD, [(228, "seen"), (328, "stops"), (428, "padlock")])
+    (found,) = reader.branches(view)
+    assert (found.rank, found.unseen) == (1, 2)
+
+
+def test_nothing_unseen(chapter):
+    empty, reader = chapter
+    view = empty.copy()
+    branches(view, CARD, [(228, "seen"), (428, "seen")])
+    assert reader.branches(view) == []
+
+
+def test_a_flat_picture_has_no_symbols(chapter):
+    _, reader = chapter
+    assert reader._templates.find("padlock", np.zeros((H, W, 3), np.uint8)) == []
+
+
+def test_tells_the_map_from_a_scene(chapter):
+    empty, reader = chapter
+    assert reader.shown(empty)
+    assert not reader.shown(np.full((H, W, 3), 140, np.uint8))

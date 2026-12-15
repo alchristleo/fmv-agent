@@ -97,6 +97,42 @@ alarms per hour and detection delay. It makes no API calls. Trigger frames are s
 
 The agent also pauses for 10 seconds when you move the mouse. It beeps and pauses when it needs you.
 
+## Unlocking a chapter map
+
+Some games show a map of each chapter with every scene and branch. After you have played a chapter once, this plays
+the branches that you have not seen:
+
+```powershell
+.venv\Scripts\python.exe unlock.py --game <name>
+```
+
+Open the chapter map before the first run. The program then repeats these steps until every branch is seen:
+
+1. Find a card with an unseen branch. A branch is unseen when it has a padlock, or when its line stops at its symbol.
+2. Open that card, and skip to the choice.
+3. Take the unseen option. If the map shows that this was the wrong one, try the next option.
+4. Let the new scene play, then go back to the map. A new scene has no skip button, so the scene is over when the
+   skip button comes back.
+
+It leaves a card alone after 6 visits that open nothing, and lists those cards at the end. F9, F10 and the mouse pause
+work as they do in `agent.py`. `--record run.mp4` saves a video of the run.
+
+The program needs four small pictures from your game in `games\<name>\map\`. Cut them from a window picture that is
+1280 pixels wide:
+
+| File | Picture |
+|---|---|
+| `padlock.png` | The padlock on the map, zoomed out fully |
+| `skip.png` | The button that skips to the next choice |
+| `playing.png` | A button that shows only while a video plays, such as rewind |
+| `back.png` | The button that opens the map |
+
+This was tested on one game. The map must zoom with the mouse wheel and move when you drag it, and its background must
+stay still. The distances between cards and symbols are at the top of `fmv/chapter_map.py`.
+
+The first run saves the empty map in `games\<name>\state\empty_map.png`. Delete that file when a chapter has a
+different background.
+
 ## Choice policy
 
 | `policy` | Picks |
