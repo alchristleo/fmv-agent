@@ -179,6 +179,30 @@ the screen first, so events with a shorter timer will be missed.
 - Decisions are at least `cooldown_s` (3 seconds) apart. One decision makes at most two calls, or four when a single
   option is checked again.
 
+### Example: what one game cost
+
+API calls logged for The Serena Villa Files on December 15 and 16, 2026, at list prices. They include some test calls
+made during development. Some parts of the game were played by hand, so a fully automatic run can cost more.
+
+| Model | Calls | Input tokens | Output tokens | Cost |
+|---|---|---|---|---|
+| Claude Haiku 5.5 | 787 | 2,106,717 (79% read from cache) | 72,910 | $0.098 |
+| Claude Haiku 4.5 (fallback) | 3 | 6,906 | 168 | $0.008 |
+| **Total** | **790** | **2,113,623** | **73,078** | **$0.106** |
+
+A Haiku 5.5 call took about 1.5 seconds and cost about $0.000125 on average. Four calls timed out and have no logged cost.
+
+All 790 calls by the type of screen the model found:
+
+| Screen | Calls | Cost |
+|---|---|---|
+| Choice | 285 | $0.045 |
+| Dialogue | 320 | $0.038 |
+| Other | 118 | $0.012 |
+| Quick-time event | 27 | $0.006 |
+| Menu | 36 | $0.005 |
+| Timed out | 4 | not logged |
+
 ## When something goes wrong
 
 | Message | Meaning |
