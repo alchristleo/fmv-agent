@@ -3,6 +3,10 @@
 Plays FMV (full-motion video) games by itself on Windows. It watches the game window, notices when the game asks you
 to choose, asks Claude Haiku which option to take, and clicks it.
 
+![The agent answers a phone call and then begs an attacker for mercy](docs/demo.gif)
+
+*Two choices from real runs. The status bar and the green boxes were added afterwards.*
+
 It is made for any windowed or borderless FMV game. Each game needs one small config file and, for good accuracy, a
 few example screenshots. So far it has been tested on one commercial game, The Serena Villa Files, and on the demo game
 in this repository. Other games may need tuning.
@@ -15,6 +19,8 @@ This project is not connected to the makers of any game.
   `send_subtitles: true` it also sends recent subtitles.
 - If window capture fails, the agent prints "using screen-area capture" and copies that part of the screen instead.
   **Anything that covers the game is then in the picture that is sent**, such as a chat window or a notification.
+- Pop-ups that are drawn inside the game window, such as Steam notifications with the names of your friends, are sent
+  and saved with the picture. Turn off the Steam overlay for the game to prevent this.
 - Frames that Claude rejected, dry-run pictures and a log of the calls stay on your computer, in `games\<name>\`.
 - `--no-api` sends nothing to Anthropic.
 - The window is found by its exact title. Close other windows with the same title.
@@ -122,6 +128,10 @@ misses.
 Some games show a map of each chapter with every scene and branch. After you have played a chapter once, this plays
 the branches that you have not seen:
 
+![The agent finds a locked branch on the chapter map, plays it and returns to the map](docs/unlock.gif)
+
+*One branch from a real run, cut from about 75 seconds. The status bar and the green boxes were added afterwards.*
+
 ```powershell
 .venv\Scripts\python.exe unlock.py --game <name>
 ```
@@ -166,6 +176,10 @@ different background.
 | `"goal: be kind to everyone"` | What Claude thinks fits the goal. A choice that comes back in the same run gets an option picked less often |
 
 ## Quick-time events
+
+![The agent clicks two closing rings on time and swipes to cut ropes](docs/qte.gif)
+
+*Three events from real runs. The status bar was added afterwards.*
 
 With `qte_actions: true` the agent does what a quick-time event asks for: swipe, click, fast clicks, hold or a key. When a circle shrinks onto a fixed one, it times the click itself, without Claude, because an answer would come too late.
 It is off by default, and then such events are only logged. Reacting takes about 2 to 3 seconds because Claude reads
@@ -221,4 +235,5 @@ Games with anti-cheat or online play may forbid automation. Check the rules of y
 
 ## License
 
-[MIT](LICENSE). The small pictures in `games/*/map/` show parts of the games' own interfaces and belong to their owners.
+[MIT](LICENSE). The small pictures in `games/*/map/` show parts of the games' own interfaces, and the GIFs in `docs/`
+show footage from The Serena Villa Files. They belong to their owners and are not covered by the MIT License.
