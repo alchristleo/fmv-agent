@@ -24,7 +24,7 @@ This project is not connected to the makers of any game.
 You need Windows 10 or 11, Python 3.12, and a [Claude API key](https://platform.claude.com/).
 
 ```powershell
-git clone <address of this repository> C:\fmv-agent
+git clone https://github.com/alchristleo/fmv-agent.git C:\fmv-agent
 cd C:\fmv-agent
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
@@ -134,8 +134,8 @@ Open the chapter map before the first run. The program then repeats these steps 
 4. Let the new scene play, then go back to the map. A new scene has no skip button, so the scene is over when the
    skip button comes back.
 
-It leaves a card alone after 6 visits that open nothing, and lists those cards at the end. F9, F10 and the mouse pause
-work as they do in `agent.py`. `--record run.mp4` saves a video of the run.
+It leaves a card alone after 6 visits that open nothing, or 2 that find no new option to try. It lists those cards at
+the end. F9, F10 and the mouse pause work as they do in `agent.py`. `--record run.mp4` saves a video of the run.
 
 The program needs four small pictures from your game in `games\<name>\map\`. Cut them from a window picture that is
 1280 pixels wide:

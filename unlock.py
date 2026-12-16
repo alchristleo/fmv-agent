@@ -25,6 +25,8 @@ from fmv.machine import Attempt, Machine, State
 QUIET = Point(0.5, 0.95)     # clicking here only brings up the player controls
 VISIT_S = 900                # longest time in one branch
 MAX_FAILS = 6                # visits to one card that open nothing before it is left alone
+MAX_BLIND = 2                # the same for visits that did not even try another option
+STEPS = {(0, -1): (0, 0.35), (0, 1): (0, -0.35), (1, 0): (-0.5, 0), (-1, 0): (0.5, 0)}    # view moves -> drag
 TO_MAP = re.compile(r"go back|map|chapter select|return", re.I)
 
 
@@ -46,6 +48,7 @@ class Card:
     state: tuple[int, int]      # unseen branches, and the place of the first one
     tried: list[Point] = field(default_factory=list)
     fails: int = 0
+    blind: int = 0
 
 
 class Target(Picker):
@@ -53,13 +56,20 @@ class Target(Picker):
 
     def aim(self, card: Card, rank: int) -> None:
         self.card, self.rank, self.first = card, rank, None
+        self.pending = None      # the option chosen but not clicked yet
         self._run.clear()
+
+    def clicked(self) -> None:
+        """Only a real click counts as a try. The machine cancels a click when the choice changes first."""
+        if self.pending:
+            self.card.tried.append(self.pending)
+            self.pending = None
 
     def untried(self, points: list[Point]) -> list[Point]:
         return [p for p in points if all(abs(p.x - t.x) + abs(p.y - t.y) > 0.05 for t in self.card.tried)]
 
     def pick(self, options, suggested):
-        if self.first is not None:
+        if self.first is not None and not self.pending:
             if self._key(options) == self.first:
                 raise BranchDone("back at the same choice")
             return super().pick(options, suggested)
@@ -69,9 +79,9 @@ class Target(Picker):
         if not fresh:
             self.card.fails = MAX_FAILS
             raise BranchDone("every option was tried")
-        wanted = options[self.rank] if self.rank < len(options) else None
+        wanted = options[self.rank] if -len(options) <= self.rank < len(options) else None
         chosen = wanted if wanted in fresh else fresh[0]
-        self.card.tried.append(chosen.at)
+        self.pending = chosen.at
         return chosen
 
 
@@ -185,8 +195,8 @@ class Unlocker:
     def record_of(self, branch: Branch) -> Card:
         for card in self.cards:
             if same_card(card.look, branch.look):
-                if card.state != (branch.unseen, branch.rank):
-                    card.state, card.fails = (branch.unseen, branch.rank), 0
+                if branch.whole and card.state != (branch.unseen, branch.rank):
+                    card.state, card.fails, card.blind = (branch.unseen, branch.rank), 0, 0
                 return card
         self.cards.append(Card(branch.look, (branch.unseen, branch.rank)))
         return self.cards[-1]
@@ -203,25 +213,29 @@ class Unlocker:
                 if card.fails < MAX_FAILS:
                     return b, card
 
-        if found := usable(self.zoom_out()):
-            return found
-        row = 0
-        for target in (-1, 1, 0):                 # just above and below the last scene first
-            row = self.change_row(row, target)
-            if found := usable(self.look()):
+        # The map is one connected drawing, so only go where a line or card leaves the view. Empty space is never searched.
+        frame, at = self.zoom_out(), (0, 0)
+        seen, path = {at}, []
+        while True:
+            if found := usable(frame):
                 return found
-        for i, target in enumerate((0, 0, -1, -2, 1, 2, -3, -4, 3, 4, -5, -6, 5, 6)):     # tall maps need many rows
-            step = -0.5 if i % 2 else 0.5
-            row = self.change_row(row, target)
-            before = self.look()
-            for _ in range(16):
-                if found := usable(before):
-                    return found
-                after = self.pan(step)
-                if self.map.cards(after) and cv2.absdiff(before, after).mean() < 0.3:
-                    break                         # the end of the map
-                before = after
-        return None
+            sides = self.map.leaves(frame)
+            while True:
+                step = next((d for d in STEPS if d in sides and (at[0] + d[0], at[1] + d[1]) not in seen), None)
+                if step:
+                    break
+                if not path:
+                    return None
+                back, sides = path.pop()
+                self.pan(*STEPS[(-back[0], -back[1])])
+                at = (at[0] - back[0], at[1] - back[1])
+            path.append((step, sides))
+            before, frame = frame, self.pan(*STEPS[step])
+            at = (at[0] + step[0], at[1] + step[1])
+            seen.add(at)
+            if cv2.absdiff(before, frame).mean() < 0.3:       # the map does not go further this way
+                path.pop()
+                at = (at[0] - step[0], at[1] - step[1])
 
     def visit(self, branch: Branch, card: Card) -> None:
         """Plays from the card until the new branch is over. The skip button exists only in scenes already seen."""
@@ -247,6 +261,7 @@ class Unlocker:
                 self.machine.step(now, frame)
             if self.machine.state is State.VERIFYING:
                 self.acted = True
+                self.target.clicked()
             if self.machine.state not in (State.WATCHING, State.COOLDOWN):
                 waiting_since, tap_at = None, now + 4
                 time.sleep(0.03)
@@ -326,12 +341,16 @@ class Unlocker:
         while found := self.next_branch():
             branch, card = found
             number = self.cards.index(card) + 1
-            print(f"[map] card {number}: {branch.unseen} unseen, trying branch {branch.rank + 1}, failed visits {card.fails}")
+            print(f"[map] card {number}: {branch.unseen} unseen, trying branch {branch.rank + (branch.rank >= 0)}, failed visits {card.fails}")
             card.fails += 1
+            tried = len(card.tried)
             try:
                 self.visit(branch, card)
             except BranchDone as e:
                 print(f"[done] {e}")
+                card.blind += len(card.tried) == tried
+                if card.blind >= MAX_BLIND:
+                    card.fails = MAX_FAILS
                 self.open_map(e.button)
         stuck = [i + 1 for i, c in enumerate(self.cards) if c.fails >= MAX_FAILS]
         print(f"[map] nothing left to open. Cards given up on: {stuck or 'none'}")

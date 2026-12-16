@@ -17,8 +17,9 @@ ON_MAP = 12           # median difference from the empty map below which a frame
 class Branch(NamedTuple):
     card: Point        # the scene card to click
     look: np.ndarray   # its picture, to recognise the card after the map moved
-    rank: int          # place of the first unseen one among the card's branches, from the top
+    rank: int          # place of one unseen branch from the top, or from the bottom as -1, -2 when the top is not visible
     unseen: int        # branches of this card not seen yet
+    whole: bool        # False when some branches are outside the view
 
 
 def scaled(frame: np.ndarray) -> np.ndarray:
@@ -90,6 +91,12 @@ class ChapterMap:
     def _drawn(self, small: np.ndarray) -> np.ndarray:
         return (cv2.absdiff(small, self.empty).max(axis=2) > 25).astype(np.uint8)
 
+    def leaves(self, frame: np.ndarray) -> set[tuple[int, int]]:
+        """The sides where a line or card goes on outside the view, as (right, down) steps."""
+        drawn, b = self._drawn(scaled(frame)), 16
+        sides = {(0, -1): drawn[:b], (0, 1): drawn[-b:], (-1, 0): drawn[:, :b], (1, 0): drawn[:, -b:]}
+        return {side for side, strip in sides.items() if strip.sum() >= 4}
+
     def cards(self, frame: np.ndarray) -> list[tuple[int, int, int, int]]:
         drawn = cv2.morphologyEx(self._drawn(scaled(frame)), cv2.MORPH_CLOSE, np.ones((9, 9)))
         solid = cv2.morphologyEx(drawn, cv2.MORPH_OPEN, np.ones((35, 35)))
@@ -119,7 +126,7 @@ class ChapterMap:
         return int((beyond.max(axis=2) > 25).any(axis=0).sum()) < 8
 
     def branches(self, frame: np.ndarray) -> list[Branch]:
-        """The cards with unseen branches. Skips a card while part of it or of its branches is outside the view."""
+        """The cards with unseen branches. Skips a card while part of it, or both ends of its branches, are outside the view."""
         small = scaled(frame)
         h, w = small.shape[:2]
         locks = [(p.x * w, p.y * h) for p in self._templates.find("padlock", frame)]
@@ -129,14 +136,16 @@ class ChapterMap:
             if cx <= 4 or cy <= 4 or cy + ch >= h - 4 or x + TRUNK * w >= w:
                 continue
             top, bottom = self._trunk(small, x - round(TRUNK * w), middle)
-            if top < EDGE or bottom > h - EDGE:
+            above, below = top < EDGE, bottom > h - EDGE
+            if above and below:
                 continue
-            rows = [y for y in self._symbols(small, x) if top - 12 <= y <= bottom + 12]
+            rows = [y for y in self._symbols(small, x) if max(top - 12, EDGE) <= y <= min(bottom + 12, h - EDGE)]
             unseen = [i for i, y in enumerate(rows) if self._stops(small, x, y)
                       or any(abs(lx - x) < 14 and abs(ly - y) < 10 for lx, ly in locks)]
             if unseen:
                 out.append(Branch(Point((cx + cw / 2) / w, (cy + ch * 0.6) / h),
-                                  small[cy + ch // 3:cy + ch - 4, cx + 8:cx + cw - 8].copy(), unseen[0], len(unseen)))
+                                  small[cy + ch // 3:cy + ch - 4, cx + 8:cx + cw - 8].copy(),
+                                  unseen[-1] - len(rows) if above else unseen[0], len(unseen), not (above or below)))
         return out
 
 

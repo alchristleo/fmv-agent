@@ -99,3 +99,24 @@ def test_markers_are_found_over_any_picture_and_plain_texture_is_not(chapter, tm
         eye(scene, x, y)
     found = templates.markers(scene)
     assert [(round(p.x * W / 10), round(p.y * H / 10)) for p in found] == [(30, 20), (80, 20), (30, 50)]
+
+
+def test_sees_where_the_drawing_leaves_the_view(chapter):
+    empty, reader = chapter
+    view = empty.copy()
+    assert reader.leaves(view) == set()
+    for x in range(640, W, 14):
+        cv2.line(view, (x, 300), (x + 7, 300), (230, 230, 230), 1)
+    assert reader.leaves(view) == {(1, 0)}
+
+
+def test_counts_from_the_visible_end_when_the_branches_are_taller_than_the_view(chapter):
+    empty, reader = chapter
+    view = empty.copy()
+    branches(view, CARD, [(-40, "seen"), (228, "seen"), (328, "padlock"), (428, "seen")])
+    (found,) = reader.branches(view)
+    assert (found.rank, found.unseen, found.whole) == (-2, 1, False)
+    view = empty.copy()
+    branches(view, CARD, [(228, "seen"), (328, "padlock"), (760, "seen")])
+    (found,) = reader.branches(view)
+    assert (found.rank, found.unseen, found.whole) == (1, 1, False)
