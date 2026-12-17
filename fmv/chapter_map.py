@@ -40,7 +40,8 @@ class Templates:
             image = cv2.imread(str(folder / f"{name}.png"))
             if image is None:
                 raise SystemExit(f"Missing {folder / name}.png. See 'Unlocking a chapter map' in the README.")
-            self._images[name] = image
+            # name-<anything>.png is the same symbol in other lighting, such as a see-through button on a bright scene
+            self._images[name] = [image] + [cv2.imread(str(p)) for p in sorted(folder.glob(f"{name}-*.png"))]
         marker = cv2.imread(str(folder / "marker.png"))     # only for games that put symbols on things to click
         self._marker = None if marker is None else _bright_detail(marker)
 
@@ -64,7 +65,12 @@ class Templates:
         return sorted(found, key=lambda p: (round(p.y, 1), p.x))
 
     def find(self, name: str, frame: np.ndarray, threshold: float = 0.75) -> list[Point]:
-        image, small = self._images[name], scaled(frame)
+        small = scaled(frame)
+        found = [p for image in self._images[name] for p in self._find(image, small, threshold)]
+        return [p for i, p in enumerate(found) if all(abs(p.x - q.x) + abs(p.y - q.y) > 0.02 for q in found[:i])]
+
+    @staticmethod
+    def _find(image: np.ndarray, small: np.ndarray, threshold: float) -> list[Point]:
         score = cv2.matchTemplate(small, image, cv2.TM_CCOEFF_NORMED)
         h, w = image.shape[:2]
         found = []
@@ -81,15 +87,20 @@ class Templates:
 class ChapterMap:
     """The backdrop stays still while the cards move over it, so the median of several views is the empty map."""
 
-    def __init__(self, views: list[np.ndarray], templates: Templates):
+    def __init__(self, views: list[np.ndarray], templates: Templates, trace: bool = False):
         self.empty = np.median([scaled(v) for v in views], axis=0).astype(np.uint8)
         self._templates = templates
+        self._trace = trace
 
     def shown(self, frame: np.ndarray) -> bool:
         return float(np.median(cv2.absdiff(scaled(frame), self.empty))) < ON_MAP
 
     def _drawn(self, small: np.ndarray) -> np.ndarray:
         return (cv2.absdiff(small, self.empty).max(axis=2) > 25).astype(np.uint8)
+
+    def same_view(self, a: np.ndarray, b: np.ndarray) -> bool:
+        """True when the map did not move. Only the cards and lines count, as some backdrops sparkle."""
+        return float((self._drawn(scaled(a)) != self._drawn(scaled(b))).mean()) < 0.005
 
     def leaves(self, frame: np.ndarray) -> set[tuple[int, int]]:
         """The sides where a line or card goes on outside the view, as (right, down) steps."""
@@ -126,6 +137,45 @@ class ChapterMap:
         return int((beyond.max(axis=2) > 25).any(axis=0).sum()) < 8
 
     def branches(self, frame: np.ndarray) -> list[Branch]:
+        return self._traced(frame) if self._trace else self._fixed(frame)
+
+    def _traced(self, frame: np.ndarray) -> list[Branch]:
+        """For maps whose distances vary: each padlock's line is followed left to its trunk, and the trunk to its card."""
+        small = scaled(frame)
+        h, w = small.shape[:2]
+        drawn = self._drawn(small).astype(bool)
+        cards = self.cards(frame)
+        found = {}
+        for lock in self._templates.find("padlock", frame):
+            lx, ly = round(lock.x * w), round(lock.y * h)
+            row = drawn[max(ly - 2, 0):ly + 3].any(axis=0)
+            x, end = lx - 12, lx - 12
+            while x > 0 and x > end - 14:
+                if row[x]:
+                    end = x
+                x -= 1
+            top, bottom = self._trunk(small, end, ly)
+            near = [c for c in cards if c[0] + c[2] <= end + 4 and top - 12 <= c[1] + c[3] / 2 <= bottom + 12]
+            if not near:
+                continue
+            cx, cy, cw, ch = max(near, key=lambda c: c[0] + c[2])
+            if cx <= 4 or cy <= 4 or cy + ch >= h - 4:
+                continue
+            above, below = top < EDGE, bottom > h - EDGE
+            rows = [y for y in self._symbols(small, lx) if max(top - 12, EDGE) <= y <= min(bottom + 12, h - EDGE)]
+            if not rows:
+                continue
+            rank = min(range(len(rows)), key=lambda i: abs(rows[i] - ly))
+            key = (cx, cy)
+            if key in found:
+                found[key][3] += 1
+                continue
+            found[key] = [Point((cx + cw / 2) / w, (cy + ch * 0.6) / h),
+                          small[cy + ch // 3:cy + ch - 4, cx + 8:cx + cw - 8].copy(),
+                          rank - len(rows) if above else rank, 1, not (above or below)]
+        return [Branch(*b) for b in found.values()]
+
+    def _fixed(self, frame: np.ndarray) -> list[Branch]:
         """The cards with unseen branches. Skips a card while part of it, or both ends of its branches, are outside the view."""
         small = scaled(frame)
         h, w = small.shape[:2]
@@ -151,4 +201,4 @@ class ChapterMap:
 
 def same_card(a: np.ndarray, b: np.ndarray) -> bool:
     b = cv2.resize(b, (a.shape[1], a.shape[0]))
-    return float(cv2.matchTemplate(a, b, cv2.TM_CCOEFF_NORMED)[0, 0]) > 0.7
+    return float(cv2.matchTemplate(a, b, cv2.TM_CCOEFF_NORMED)[0, 0]) > 0.85     # different cards reach 0.8

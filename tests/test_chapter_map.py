@@ -120,3 +120,38 @@ def test_counts_from_the_visible_end_when_the_branches_are_taller_than_the_view(
     branches(view, CARD, [(228, "seen"), (328, "padlock"), (760, "seen")])
     (found,) = reader.branches(view)
     assert (found.rank, found.unseen, found.whole) == (1, 1, False)
+
+
+def test_a_traced_map_finds_the_card_of_a_padlock_however_far_away(chapter, tmp_path):
+    empty, _ = chapter
+    reader = ChapterMap([empty], Templates(tmp_path), trace=True)
+    view = empty.copy()
+    card = (120, 300, 92, 56)                                   # much further left than a fixed map allows
+    branches(view, card, [(228, "seen"), (328, "padlock"), (428, "seen")])
+    (found,) = reader.branches(view)
+    assert (found.rank, found.unseen) == (1, 1)
+    assert found.card.x == pytest.approx((120 + 46) / W, abs=0.01)
+
+
+def test_a_sparkling_backdrop_is_not_a_moved_map(chapter):
+    empty, reader = chapter
+    view = empty.copy()
+    branches(view, CARD, [(228, "seen"), (328, "padlock")])
+    sparkle = view.copy()
+    cv2.circle(sparkle, (1100, 650), 30, (90, 90, 90), -1)
+    sparkle[::7, ::5] += 3
+    assert reader.same_view(view, sparkle)
+    assert not reader.same_view(view, np.roll(view, 200, axis=1))
+
+
+def test_a_symbol_can_have_a_second_picture_for_other_lighting(tmp_path):
+    dark, bright = np.full((H, W, 3), 40, np.uint8), np.full((H, W, 3), 230, np.uint8)
+    cv2.circle(dark, (300, 300), 8, (250, 250, 250), 2)
+    cv2.circle(bright, (300, 300), 8, (200, 200, 200), 2)
+    for name in ("padlock", "skip", "playing"):
+        cv2.imwrite(str(tmp_path / f"{name}.png"), dark[290:311, 290:311])
+    cv2.imwrite(str(tmp_path / "back.png"), dark[290:311, 290:311])
+    templates = Templates(tmp_path)
+    assert templates.find("back", dark) and not templates.find("back", bright)
+    cv2.imwrite(str(tmp_path / "back-bright.png"), bright[290:311, 290:311])
+    assert Templates(tmp_path).find("back", bright)

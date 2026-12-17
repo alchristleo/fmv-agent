@@ -41,6 +41,7 @@ class Config:
     loop_s: float
     user_mouse_pause_s: float
     stop_at_chapter_end: bool
+    map_trace: bool
     max_rejected_frames: int
     max_calls_per_hour: int
     max_usd_per_session: float

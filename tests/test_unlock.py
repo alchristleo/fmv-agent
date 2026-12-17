@@ -5,7 +5,7 @@ import numpy as np
 from fmv.brain import Option
 from fmv.chapter_map import Branch
 from fmv.geometry import Point
-from unlock import BranchDone, Card, Target, Unlocker
+from unlock import BranchDone, Card, LetTimerRun, Target, Unlocker
 
 LOOK = np.random.default_rng(1).integers(0, 255, (40, 60, 3), np.uint8)
 BRANCH = Branch(Point(.5, .5), LOOK, 0, 1, True)
@@ -23,6 +23,9 @@ class FakeMap:
     def leaves(self, frame):
         x, y = frame[0, :2]
         return {(i, j) for i, j in ((0, 1), (0, -1), (1, 0), (-1, 0)) if (x + i, y + j) in self.cells}
+
+    def same_view(self, a, b):
+        return bool((a == b).all())
 
 
 TREE = {(x, 0) for x in range(-4, 5)} | {(2, 1), (2, 2), (3, 2), (-3, -1), (-3, -2)}
@@ -46,7 +49,7 @@ def test_the_search_never_drags_into_empty_space():
     u = unlocker()
     assert u.next_branch() is None
     assert set(u.views) == TREE                 # everything on the map, and nothing else
-    assert len(u.views) == 2 * (len(TREE) - 1)  # each step once there and once back
+    assert len(u.views) == 4 + 2 * (len(TREE) - 1)  # to the left end, then each step once there and once back
 
 
 def test_the_search_reaches_every_part_of_the_map():
@@ -101,3 +104,30 @@ def test_a_partly_visible_card_that_was_given_up_stays_given_up():
     card = u.record_of(BRANCH)
     card.fails = 6
     assert u.record_of(BRANCH._replace(unseen=3, rank=-2, whole=False)).fails == 6
+
+
+def test_when_every_option_was_taken_the_timer_is_left_to_run_out_once(make_cfg):
+    import pytest
+    options = tuple(Option(t, Point(x, .8)) for t, x in (("Welcome her", .25), ("Get flustered", .75)))
+    target, card = Target(make_cfg(), random.Random(0)), Card(LOOK, (1, 1), tried=[o.at for o in options])
+    target.aim(card, 1)
+    with pytest.raises(LetTimerRun):
+        target.pick(options, options[0])
+    target.aim(card, 1)
+    with pytest.raises(BranchDone):
+        target.pick(options, options[0])
+
+
+def test_the_search_starts_at_the_left_end_of_the_map():
+    u = unlocker()
+    left, right = BRANCH._replace(card=Point(.1, .5)), BRANCH._replace(card=Point(.9, .5))
+    places = {(3, 0): [right], (-4, 0): [left]}
+    u.map.branches = lambda frame: places.get(tuple(int(v) for v in frame[0, :2]), [])
+    assert u.next_branch()[0] is left
+
+
+def test_in_one_view_the_leftmost_card_comes_first():
+    u = unlocker()
+    left, right = BRANCH._replace(card=Point(.1, .5)), BRANCH._replace(card=Point(.9, .5), look=LOOK[::-1].copy())
+    u.map.branches = lambda frame: [right, left]
+    assert u.next_branch()[0] is left

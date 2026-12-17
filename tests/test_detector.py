@@ -38,10 +38,18 @@ def feed(monkeypatch, cfg, frames):
 
 def test_still_screen_triggers_but_video_and_fades_do_not(monkeypatch, make_cfg):
     cfg, still = make_cfg(), picture()
-    assert not any(feed(monkeypatch, cfg, [picture() for _ in range(12)]))
+    with monkeypatch.context() as m:
+        m.setattr(Ocr, "found", [Point(.5, .84), Point(.5, .9)])     # a subtitle in two lines
+        assert not any(feed(m, cfg, [picture() for _ in range(12)]))
     assert not any(feed(monkeypatch, cfg, [np.zeros_like(still)] * 12))
     assert not any(feed(monkeypatch, cfg, [np.full_like(still, 120)] * 12))
-    result = feed(monkeypatch, cfg, [picture() for _ in range(8)] + [still] * 8)
+    monkeypatch.setattr(Ocr, "places", lambda self, frame: [Point(p.x, p.y - frame[0, 0, 0] / 1000)
+                                                           for p in self.found])  # the text moves with the video
+    moving = [picture() for _ in range(8)]
+    for i, frame in enumerate(moving):
+        frame[0, 0] = 30 * i
+    still[0, 0] = 0
+    result = feed(monkeypatch, cfg, moving + [still] * 8)
     assert 2 <= result.index(True) - 8 <= 5
 
 
@@ -56,6 +64,11 @@ def test_subtitles_and_the_back_button_do_not_trigger(monkeypatch, make_cfg):
 def test_a_fixed_prompt_over_moving_video_triggers(monkeypatch, make_cfg):
     monkeypatch.setattr(Ocr, "found", [Point(.5, .2)])
     assert any(feed(monkeypatch, make_cfg(), [picture() for _ in range(4)]))
+
+
+def test_options_that_stay_put_over_moving_video_trigger(monkeypatch, make_cfg):
+    monkeypatch.setattr(Ocr, "found", [Point(.26, .84), Point(.74, .84)])
+    assert any(feed(monkeypatch, make_cfg(), [picture() for _ in range(6)]))
 
 
 def test_a_looping_screen_without_text_triggers_until_it_is_rejected(monkeypatch, make_cfg):
