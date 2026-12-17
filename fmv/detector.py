@@ -141,6 +141,13 @@ def _is_prompt(at: Point) -> bool:
     return abs(at.x - 0.5) < 0.25 and at.y < 0.75
 
 
+def _steady(now: tuple[Point, ...], before: tuple[Point, ...]) -> bool:
+    """Options drawn over moving video stay in place. A subtitle in two lines does too, so the bottom middle is left out."""
+    return (len(now) >= 2 and len(now) == len(before)
+            and not all(abs(p.x - 0.5) < 0.15 and p.y > 0.75 for p in now)
+            and all(math.dist(_xy(p), _xy(q)) < 0.02 for p, q in zip(sorted(now), sorted(before))))
+
+
 def _sigmoid(x: float) -> float:
     return 1 / (1 + math.exp(-max(min(x, 60), -60)))
 
@@ -165,6 +172,7 @@ class Detector:
         self._diffs = deque(maxlen=max(round(self._cfg.sample_fps), 2))
         self._layouts = deque(maxlen=round(self._cfg.loop_s * self._cfg.sample_fps) + 1)
         self._hits = 0
+        self._places: tuple[Point, ...] = ()
         self.score = 0.0
         self.points: tuple[Point, ...] = ()
 
@@ -191,8 +199,9 @@ class Detector:
         still = len(self._diffs) == self._diffs.maxlen and np.median(self._diffs) < cfg.still_threshold
         places = self._new(frame, tuple(p for p in self._ocr.places(frame) if clickable(p, cfg.no_click_zones)))
         places = _without_subtitle(places)
+        steady, self._places = _steady(places, self._places), places
         # Two separate texts work in scenes that no example covers.
-        if still and len(places) >= 2:
+        if (still or steady) and len(places) >= 2:
             points, score = places, 1.0
         elif len(places) == 1 and _is_prompt(places[0]):
             # Quick-time events run over moving video, but their text stays in place.

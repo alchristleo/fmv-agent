@@ -18,7 +18,7 @@ from fmv.brain import Budget, CallFailed, Claude, LimitReached, Picker
 from fmv.capture import Capture
 from fmv.chapter_map import Branch, ChapterMap, Templates, same_card
 from fmv.config import load
-from fmv.detector import Detector
+from fmv.detector import Detector, Scene
 from fmv.geometry import Point, to_screen
 from fmv.machine import Attempt, Machine, State
 
@@ -42,6 +42,14 @@ class Stopped(Exception):
     pass
 
 
+class LetTimerRun(Exception):
+    """Every option was taken already. Letting a timed choice run out is one more branch."""
+
+    def __init__(self, options):
+        super().__init__("letting the timer run out")
+        self.options = options
+
+
 @dataclass(eq=False)
 class Card:
     look: np.ndarray
@@ -49,6 +57,7 @@ class Card:
     tried: list[Point] = field(default_factory=list)
     fails: int = 0
     blind: int = 0
+    waited: bool = False        # the choice was left to run out once
 
 
 class Target(Picker):
@@ -77,6 +86,10 @@ class Target(Picker):
         places = self.untried([o.at for o in options])
         fresh = [o for o in options if o.enabled and o.at in places]
         if not fresh:
+            if not self.card.waited:
+                self.card.waited = True
+                self.card.tried.append(Point(-1, -1))     # counts as a try
+                raise LetTimerRun(options)
             self.card.fails = MAX_FAILS
             raise BranchDone("every option was tried")
         wanted = options[self.rank] if -len(options) <= self.rank < len(options) else None
@@ -178,7 +191,7 @@ class Unlocker:
         """Needs the map open the first time. Later runs use the saved empty map and can start from any scene."""
         saved = self.cfg.game_dir / "state" / "empty_map.png"
         if saved.exists():
-            self.map = ChapterMap([cv2.imread(str(saved))], self.symbols)
+            self.map = ChapterMap([cv2.imread(str(saved))], self.symbols, self.cfg.map_trace)
             self.open_map(None)
             return
         self.zoom_out()
@@ -188,7 +201,7 @@ class Unlocker:
         for target, step in ((-2, -0.5), (0, 0.5), (2, -0.5)):      # scenes crowd the middle row
             row = self.change_row(row, target)
             views += [self.look()] + [self.pan(step) for _ in range(9)]
-        self.map = ChapterMap(views, self.symbols)
+        self.map = ChapterMap(views, self.symbols, self.cfg.map_trace)
         saved.parent.mkdir(exist_ok=True)
         cv2.imwrite(str(saved), self.map.empty)
 
@@ -208,13 +221,19 @@ class Unlocker:
 
     def next_branch(self) -> tuple[Branch, Card] | None:
         def usable(frame):
-            for b in self.map.branches(frame):
+            for b in sorted(self.map.branches(frame), key=lambda b: b.card.x):
                 card = self.record_of(b)
                 if card.fails < MAX_FAILS:
                     return b, card
 
-        # The map is one connected drawing, so only go where a line or card leaves the view. Empty space is never searched.
-        frame, at = self.zoom_out(), (0, 0)
+        # Earlier cards first: start at the left end, where the chapter begins. The map is one connected drawing,
+        # so only go where a line or card leaves the view. Empty space is never searched.
+        frame = self.zoom_out()
+        while (-1, 0) in self.map.leaves(frame):
+            before, frame = frame, self.pan(*STEPS[(-1, 0)])
+            if self.map.same_view(before, frame):
+                break
+        at = (0, 0)
         seen, path = {at}, []
         while True:
             if found := usable(frame):
@@ -233,7 +252,7 @@ class Unlocker:
             before, frame = frame, self.pan(*STEPS[step])
             at = (at[0] + step[0], at[1] + step[1])
             seen.add(at)
-            if cv2.absdiff(before, frame).mean() < 0.3:       # the map does not go further this way
+            if self.map.same_view(before, frame):              # the map does not go further this way
                 path.pop()
                 at = (at[0] - step[0], at[1] - step[1])
 
@@ -258,7 +277,12 @@ class Unlocker:
                 tap_at, waiting_since = time.monotonic() + 4, None
                 continue
             if self.acted or not playing:
-                self.machine.step(now, frame)
+                try:
+                    self.machine.step(now, frame)
+                except LetTimerRun as e:
+                    self.let_timer_run(e.options)
+                    tap_at, waiting_since = time.monotonic() + 4, None
+                    continue
             if self.machine.state is State.VERIFYING:
                 self.acted = True
                 self.target.clicked()
@@ -287,6 +311,16 @@ class Unlocker:
                     tap_at = time.monotonic() + (6 if self.acted else 2)
             time.sleep(0.05)
         raise BranchDone("time is up")
+
+    def let_timer_run(self, options) -> None:
+        """Clicks nothing until the options are gone, then watches the scene that follows like any new one."""
+        print("[timer] every option was tried, letting the choice run out")
+        scene = Scene.of(self.look(), [o.at for o in options])
+        end = time.monotonic() + 60
+        while time.monotonic() < end and not scene.gone(self.look(), self.cfg.changed_threshold):
+            time.sleep(0.25)
+        self.acted = True
+        self.restart()
 
     def look_closer(self, frame: np.ndarray) -> bool:
         """On a screen of marked things to look at, clicks one that is new. Claude is not needed for these."""
